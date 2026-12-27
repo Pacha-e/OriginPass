@@ -16,6 +16,7 @@ from operator import attrgetter
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.db.models import Count, Exists, OuterRef, Prefetch, Q
 from django.db.models.functions import TruncDay
 from django.http import HttpResponse
@@ -285,10 +286,12 @@ def product_create(request, company):
             except ValidationError as error:
                 form.add_error(None, error)
             else:
-                product.save()
-                AuditEntry.record(
-                    actor=request.user, action=Action.PRODUCT_REGISTERED, target=product
-                )
+                # One act: a passport is never left stored without its record.
+                with transaction.atomic():
+                    product.save()
+                    AuditEntry.record(
+                        actor=request.user, action=Action.PRODUCT_REGISTERED, target=product
+                    )
                 messages.success(
                     request,
                     _("%(product)s now has a passport. Its code is %(code)s.")

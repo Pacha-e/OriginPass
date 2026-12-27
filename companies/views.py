@@ -304,22 +304,25 @@ def _submit_application(request, form):
     company = form.save(commit=False)
     company.owner = request.user
     company.status = CompanyStatus.PENDING
-    try:
-        # In its own block, so that the refused write is the only thing
-        # rolled back and the request can go on to answer.
-        with transaction.atomic():
-            company.save()
-    except IntegrityError:
-        # A double-clicked submit button sends the form twice, and the
-        # check above ran before either write landed. The database says
-        # what that check meant to say, one company per account, so the
-        # answer is the one already written for it a few lines up.
-        return redirect("companies:application_detail")
+    # The company, the role and the entry in the trail are one act: an
+    # application is never left stored without its record.
+    with transaction.atomic():
+        try:
+            # In its own block, so that the refused write is the only thing
+            # rolled back and the request can go on to answer.
+            with transaction.atomic():
+                company.save()
+        except IntegrityError:
+            # A double-clicked submit button sends the form twice, and the
+            # check above ran before either write landed. The database says
+            # what that check meant to say, one company per account, so the
+            # answer is the one already written for it a few lines up.
+            return redirect("companies:application_detail")
 
-    request.user.role = Role.COMPANY
-    request.user.save(update_fields=["role"])
+        request.user.role = Role.COMPANY
+        request.user.save(update_fields=["role"])
 
-    AuditEntry.record(actor=request.user, action=Action.COMPANY_SUBMITTED, target=company)
+        AuditEntry.record(actor=request.user, action=Action.COMPANY_SUBMITTED, target=company)
     messages.success(
         request,
         _("Your application has been submitted and is now pending review."),

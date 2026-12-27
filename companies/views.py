@@ -116,8 +116,20 @@ def application_edit(request):
     if request.method == "POST":
         form = CompanyApplicationForm(request.POST, instance=company)
         if form.is_valid():
-            company = form.save()
-            company.resubmit(actor=request.user)
+            try:
+                # One act: details that were not resubmitted are not kept.
+                with transaction.atomic():
+                    company = form.save()
+                    company.resubmit(actor=request.user)
+            except TransitionNotAllowed:
+                # Decided elsewhere since this request loaded the row.
+                company.refresh_from_db()
+                return render(
+                    request,
+                    "companies/edit_refused.html",
+                    {"company": company, "reason": company.edit_refusal_reason()},
+                    status=403,
+                )
             messages.success(
                 request, _("Your application has been updated and is pending review again.")
             )

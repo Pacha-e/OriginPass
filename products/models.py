@@ -300,13 +300,14 @@ class Product(models.Model):
 
         Asked of the locked row rather than of this copy, so two revocations
         submitted together cannot both pass the check and both write an entry
-        to the trail.
+        to the trail. The whole row is read, not only its status: the signature
+        covers the name, and a copy loaded before an edit would sign the old one.
         """
         if not reason.strip():
             raise ValueError("A reason is required to revoke a product.")
         with transaction.atomic():
-            stored_status = _locked_stored_value(self, "status")
-            if stored_status == ProductStatus.REVOKED:
+            self.refresh_from_db(from_queryset=type(self).objects.select_for_update())
+            if self.status == ProductStatus.REVOKED:
                 raise ValueError("This product has already been revoked.")
             self.status = ProductStatus.REVOKED
             self.revocation_reason = reason.strip()

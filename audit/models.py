@@ -13,12 +13,18 @@ See `audit/integrity.py`.
 
 # ---- External imports ----
 from django.conf import settings
-from django.db import models, transaction
+from django.db import connection, models, transaction
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
 # ---- Internal imports ----
 from .integrity import GENESIS, sign, verify_chain
+
+# ---- Constants ----
+
+#: Names the PostgreSQL advisory lock that appending to the trail takes. The
+#: value means nothing; it only has to be the same for every writer.
+APPEND_LOCK = 7_204_118_301
 
 # ---- Types ----
 
@@ -74,11 +80,9 @@ class AuditEntry(models.Model):
         indexes = [models.Index(fields=["target_type", "target_id"])]
         constraints = [
             # The chain is linear, so no entry is the predecessor of two
-            # others. Saying that to the database closes the one gap the lock
-            # in `record` cannot: an empty table has no row to lock, so two
-            # writers racing to append the first entry would both read GENESIS
-            # and both link to it. They still race; now the loser is rejected
-            # instead of forking the chain in silence.
+            # others. `record` makes its writers take turns, but that lock only
+            # binds those who ask for it. A write that goes around `record` is
+            # rejected here instead of forking the chain in silence.
             models.UniqueConstraint(
                 fields=["previous_hash"],
                 name="audit_entry_links_to_one_predecessor",
@@ -121,10 +125,13 @@ class AuditEntry(models.Model):
         method and a view, it goes in the model method.
         """
         with transaction.atomic():
-            # Locks the current last entry so two writers cannot both link to
-            # it. An empty table has no row to lock, which is why the linearity
-            # of the chain is also a database constraint: see Meta.
-            last = cls.objects.select_for_update().order_by("-id").first()
+            # One writer at a time, until its transaction ends. Locking the last
+            # row instead is not enough: whoever waited for it gets that same
+            # row back, although a newer one was committed meanwhile. The read
+            # below is a separate statement, so it sees that newer entry.
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_advisory_xact_lock(%s)", [APPEND_LOCK])
+            last = cls.objects.order_by("-id").first()
             previous = last.entry_hash if last else GENESIS
 
             entry = cls(

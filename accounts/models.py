@@ -8,6 +8,8 @@ from datetime import timedelta
 
 from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, PermissionsMixin
 from django.db import IntegrityError, models, transaction
+from django.db.models import Value
+from django.db.models.functions import Lower
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
@@ -130,6 +132,14 @@ class UserManager(BaseUserManager):
         user.save(using=self._db)
         return user
 
+    def get_by_natural_key(self, email):
+        """How Django finds the account at login: the case typed does not matter.
+
+        PostgreSQL lowers both sides, as the unique constraint on User does, so
+        at most one account can match.
+        """
+        return self.alias(lowered=Lower("email")).get(lowered=Lower(Value(email)))
+
 
 class User(AbstractBaseUser, PermissionsMixin):
     email = models.EmailField(unique=True)
@@ -145,6 +155,13 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     class Meta:
         ordering = ["email"]
+        constraints = [
+            models.UniqueConstraint(
+                Lower("email"),
+                name="user_email_unique_ignoring_case",
+                violation_error_message=_("This email address is already in use."),
+            ),
+        ]
 
     def __str__(self):
         return self.email

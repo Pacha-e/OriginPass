@@ -126,11 +126,10 @@ class ChainTests(TestCase):
         self.assertIn("altered since it was written", problem)
 
     def test_the_database_refuses_a_second_entry_linked_to_the_same_predecessor(self):
-        """The fork the lock in `record` cannot prevent on an empty table.
+        """The fork the lock in `record` cannot prevent: a write that skips it.
 
-        Two writers racing to append the first entry of a new database both
-        read GENESIS and both link to it, because there is no row to lock. The
-        chain is linear, so the database rejects the second one.
+        Raw SQL does not take that lock. The chain is linear, so the database
+        rejects a second entry claiming the same predecessor.
         """
         existing = self._oldest()
 
